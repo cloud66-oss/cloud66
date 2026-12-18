@@ -1,6 +1,7 @@
 package cloud66
 
 import (
+	"encoding/json"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
@@ -33,7 +34,7 @@ func newJobTestClient(t *testing.T, captured *jobRequest, status int, response s
 func TestCopyJobReturnsTheNewJobAndItsServer(t *testing.T) {
 	var captured jobRequest
 	client := newJobTestClient(t, &captured, 200, `{"response":{"ok":true,"message":"Job copied",
-		"job":{"uid":"job-new","name":"cleanup","type":"DockerHostTaskJob","cron":"0 * * * *","status":0,"params":{"command":"ls"}},
+		"job":{"uid":"job-new","name":"cleanup","type":"DockerHostTaskJob","cron":"0 * * * *","status":0,"paused":true,"params":{"command":"ls"}},
 		"server_uid":"srv-1","server_name":"orca","warning":"check the job"}}`)
 	serverUid := "srv-1"
 
@@ -48,6 +49,9 @@ func TestCopyJobReturnsTheNewJobAndItsServer(t *testing.T) {
 	}
 	if job, ok := result.Job.(*DockerHostTaskJob); !ok || job.Uid != "job-new" || job.Command != "ls" {
 		t.Errorf("got job %#v, want the DockerHostTaskJob job-new", result.Job)
+	}
+	if !result.Job.GetBasicJob().Paused {
+		t.Error("the copy of a paused job is not reported as paused")
 	}
 	if !result.Status || result.Message != "Job copied" || result.ServerUid != "srv-1" || result.ServerName != "orca" || result.Warning != "check the job" {
 		t.Errorf("got result %+v", result)
@@ -67,8 +71,22 @@ func TestCopyJobWithoutAServer(t *testing.T) {
 	if captured.body != `{"target_stack_id":"stack-b"}` {
 		t.Errorf("got body %s, want only target_stack_id", captured.body)
 	}
+	if result.Job.GetBasicJob().Paused {
+		t.Error("an active job is reported as paused")
+	}
 	if result.Job.GetBasicJob().Uid != "job-new" || result.ServerUid != "" || result.ServerName != "" || result.Warning != "" {
 		t.Errorf("got result %+v", result)
+	}
+}
+
+func TestJobCopyResultEncodesWithTheNamesOfTheApi(t *testing.T) {
+	encoded, err := json.Marshal(JobCopyResult{ServerUid: "srv-1", ServerName: "orca", Warning: "check the job"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := `{"ok":false,"message":"","job":null,"server_uid":"srv-1","server_name":"orca","warning":"check the job"}`
+	if string(encoded) != want {
+		t.Errorf("got %s, want %s", encoded, want)
 	}
 }
 
