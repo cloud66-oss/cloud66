@@ -115,3 +115,79 @@ func (c *Client) RunJobNow(stackUid string, jobUid string, jobArgs *string) (*As
 	var asyncRes *AsyncResult
 	return asyncRes, c.DoReq(req, &asyncRes, nil)
 }
+
+// JobCopyResult is the outcome of copying a job. ServerUid and ServerName are empty for a Kubernetes cron job, which runs in
+// the target stack's containers. Warning is set when the job was copied but finishing its setup failed.
+type JobCopyResult struct {
+	GenericResponse
+	Job        Job
+	ServerUid  string
+	ServerName string
+	Warning    string
+}
+
+func (r *JobCopyResult) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		GenericResponse
+		Job        json.RawMessage `json:"job"`
+		ServerUid  string          `json:"server_uid"`
+		ServerName string          `json:"server_name"`
+		Warning    string          `json:"warning"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	job, err := JobFactory(raw.Job)
+	if err != nil {
+		return err
+	}
+	*r = JobCopyResult{
+		GenericResponse: raw.GenericResponse,
+		Job:             *job,
+		ServerUid:       raw.ServerUid,
+		ServerName:      raw.ServerName,
+		Warning:         raw.Warning,
+	}
+	return nil
+}
+
+// JobDeleteResult is the outcome of deleting a job. Warning is set when the job was deleted but cleaning up after it failed.
+type JobDeleteResult struct {
+	GenericResponse
+	JobUid  string `json:"job_uid"`
+	Warning string `json:"warning"`
+}
+
+// CopyJob copies a job to another stack. With a nil serverUid the api picks the server, and refuses when a server job could
+// run on several servers of the target stack.
+func (c *Client) CopyJob(stackUid string, jobUid string, targetStackUid string, serverUid *string) (*JobCopyResult, error) {
+	params := struct {
+		TargetStackUid string  `json:"target_stack_id"`
+		ServerUid      *string `json:"server_uid,omitempty"`
+	}{
+		TargetStackUid: targetStackUid,
+		ServerUid:      serverUid,
+	}
+	req, err := c.NewRequest("POST", "/stacks/"+stackUid+"/jobs/"+jobUid+"/copy.json", params, nil)
+	if err != nil {
+		return nil, err
+	}
+	var result *JobCopyResult
+	if err := c.DoReq(req, &result, nil); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// DeleteJob deletes a job and removes it from its server or cluster.
+func (c *Client) DeleteJob(stackUid string, jobUid string) (*JobDeleteResult, error) {
+	req, err := c.NewRequest("DELETE", "/stacks/"+stackUid+"/jobs/"+jobUid+".json", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var result *JobDeleteResult
+	if err := c.DoReq(req, &result, nil); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
